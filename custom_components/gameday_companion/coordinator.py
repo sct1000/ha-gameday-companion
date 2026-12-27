@@ -56,6 +56,7 @@ from .models import (
 from .muter_engine import MuterEngine, format_delay
 from .sources.directv import async_fetch_directv_tuned, async_send_directv_skips
 from .sources.matcher import (
+    CONFIRMED_SWITCH_DEBOUNCE_POLLS,
     SourceSnapshot,
     match_active_game,
     missed_match_debounce_limit,
@@ -529,9 +530,10 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 excluded_channels=self.engine.config.excluded_channels,
             )
 
+        is_transient_hold = False
         if matched_game is None or source_type is None:
             # Split transient tuner/child/network blips (~60s hold) from real channel/app switches (~5s)
-            if self.engine.state.active_game is not None:
+            if self.engine.state.active_game is not None and self.engine.state.source_type is not None:
                 debounce_limit = missed_match_debounce_limit(
                     tv_is_on=tv_is_on,
                     prev_source_type=self.engine.state.source_type,
@@ -542,7 +544,15 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 if self._missed_match_polls < debounce_limit:
                     self._missed_match_polls += 1
-                    return self._build_status_snapshot()
+                    if debounce_limit <= CONFIRMED_SWITCH_DEBOUNCE_POLLS:
+                        # Likely a real channel/app switch — wait 1 poll without firing new mutes
+                        return self._build_status_snapshot()
+                    # Transient Genie/child/network blip — keep polling ESPN so breaks still mute/unmute on time
+                    matched_game = self.engine.state.active_game
+                    source_type = self.engine.state.source_type
+                    is_transient_hold = True
+
+        if matched_game is None or source_type is None:
             self._missed_match_polls = 0
             # Auto-clear manual_game_id once a manually picked game finishes
             if self.manual_game_id != "auto":
@@ -555,24 +565,40 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.last_event_state = None
             return self._build_status_snapshot()
 
-        self._missed_match_polls = 0
+        if not is_transient_hold:
+            self._missed_match_polls = 0
 
-        playback = PlaybackState(
-            source_type=source_type,
-            screen_ts=int(dtv_info.get("screen_ts", int(now_ts))) if source_type == SOURCE_DIRECTV else int(now_ts),
-            tape_delay=int(dtv_info.get("tape_delay", 0)) if source_type == SOURCE_DIRECTV else 0,
-            is_paused=(
-                dtv_paused
-                if source_type == SOURCE_DIRECTV
-                else (source_type == SOURCE_STREAMING and stream_state == "paused")
-            ),
-            broadcast_delay_offset=self.broadcast_delay_offset,
-            media_state=stream_state,
-            app_name=stream_app,
-            media_title=stream_title,
-            dtv_offset=dtv_info.get("offset"),
-            dtv_channel=dtv_info.get("major"),
-        )
+        if is_transient_hold and self.last_playback is not None:
+            prev_pb = self.last_playback
+            playback = PlaybackState(
+                source_type=source_type,
+                screen_ts=int(now_ts) - int(prev_pb.tape_delay) if not prev_pb.is_paused else prev_pb.screen_ts,
+                tape_delay=prev_pb.tape_delay,
+                is_paused=prev_pb.is_paused,
+                broadcast_delay_offset=self.broadcast_delay_offset,
+                media_state=prev_pb.media_state,
+                app_name=prev_pb.app_name,
+                media_title=prev_pb.media_title,
+                dtv_offset=prev_pb.dtv_offset,
+                dtv_channel=prev_pb.dtv_channel,
+            )
+        else:
+            playback = PlaybackState(
+                source_type=source_type,
+                screen_ts=int(dtv_info.get("screen_ts", int(now_ts))) if source_type == SOURCE_DIRECTV else int(now_ts),
+                tape_delay=int(dtv_info.get("tape_delay", 0)) if source_type == SOURCE_DIRECTV else 0,
+                is_paused=(
+                    dtv_paused
+                    if source_type == SOURCE_DIRECTV
+                    else (source_type == SOURCE_STREAMING and stream_state == "paused")
+                ),
+                broadcast_delay_offset=self.broadcast_delay_offset,
+                media_state=stream_state,
+                app_name=stream_app,
+                media_title=stream_title,
+                dtv_offset=dtv_info.get("offset"),
+                dtv_channel=dtv_info.get("major"),
+            )
         self.last_playback = playback
 
         favs = self.hub.favorite_teams if self.hub else []
