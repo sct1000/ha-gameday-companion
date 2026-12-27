@@ -146,7 +146,19 @@ class MuterEngine:
         ):
             adapter = get_sport_adapter(st.active_game.league)
             src_type = playback.source_type if playback else (st.source_type or SOURCE_STREAMING)
-            ceiling = adapter.get_timings(src_type).get("manual")
+            # If user manually mutes during an active halftime/intermission, inherit that break type
+            # so it gets the full halftime ceiling and unmutes cleanly on 2nd-half / next-period start!
+            in_halftime = event_state is not None and (
+                event_state.live_break_type in ("halftime", "intermission")
+                or event_state.status_name in ("STATUS_HALFTIME", "STATUS_HALFTIME_ET", "STATUS_END_OF_REGULATION")
+            )
+            brk_type = (
+                (event_state.live_break_type or "halftime")
+                if in_halftime and event_state is not None
+                else "manual"
+            )
+            timings = adapter.get_timings(src_type)
+            ceiling = timings.get(brk_type) or timings.get("manual")
             max_sec = ceiling.unmute_ceiling if ceiling else 125
             screen_ts = playback.screen_ts if playback else int(now_ts)
             st.active_break = ActiveBreak(
@@ -154,15 +166,15 @@ class MuterEngine:
                 unmute_wall_ts=now_ts + max_sec,
                 unmute_screen_ts=screen_ts + max_sec,
                 expected_duration=max_sec,
-                break_type="manual",
-                break_key=f"manual:{int(now_ts)}",
+                break_type=brk_type,
+                break_key=f"manual:{brk_type}:{int(now_ts)}",
                 baseline_play_id=event_state.play_id if event_state else "",
                 baseline_period=event_state.period if event_state else 0,
                 baseline_clock=event_state.clock if event_state else "",
                 baseline_clock_sec=parse_clock_seconds(event_state.clock if event_state else ""),
                 triggered_by="manual",
             )
-            st.last_action = f"Tracking manual mute (auto-unmute max {max_sec}s)"
+            st.last_action = f"Tracking manual mute ({brk_type}, auto-unmute max {max_sec}s)"
 
         return actions
 

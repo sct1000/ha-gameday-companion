@@ -307,6 +307,28 @@ class TestMuterEngine(unittest.TestCase):
         acts_end = engine.tick(game, PlaybackState(SOURCE_STREAMING, t0 + 605), ev_2h, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 605)
         self.assertTrue(any(a.kind == "unmute" for a in acts_end))
 
+    def test_manual_mute_during_soccer_halftime_unmutes_on_second_half(self) -> None:
+        engine = MuterEngine("Den")
+        game = _game(league="EPL")
+        t0 = 1_700_000_000
+        pb = PlaybackState(SOURCE_DIRECTV, screen_ts=t0, tape_delay=4)
+        ev_ht = SportEventState(
+            "401", "EPL", "in", "STATUS_HALFTIME", "HT", 1, "45'",
+            live_break_type="halftime", live_break_key="halftime:STATUS_HALFTIME:P1",
+        )
+        engine.state.active_game = game
+        engine.state.source_type = SOURCE_DIRECTV
+        # User manually mutes during halftime -> inherits halftime break type (900s ceiling)
+        engine.handle_manual_mute_change(True, MODE_AUTO_MUTE, t0 + 10, pb, ev_ht)
+        self.assertIsNotNone(engine.state.active_break)
+        self.assertEqual(engine.state.active_break.break_type, "halftime")
+        self.assertEqual(engine.state.active_break.expected_duration, 900)
+        # 2nd half kicks off 10 min later -> auto-unmutes!
+        ev_2h = SportEventState("401", "EPL", "in", "STATUS_SECOND_HALF", "46'", 2, "46'")
+        engine.tick(game, PlaybackState(SOURCE_DIRECTV, t0 + 600, tape_delay=4), ev_2h, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 604)
+        acts = engine.tick(game, PlaybackState(SOURCE_DIRECTV, t0 + 605, tape_delay=4), ev_2h, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 609)
+        self.assertTrue(any(a.kind == "unmute" for a in acts))
+
     def test_cord_cutter_45s_stream_delay_still_fires_on_when_live_score_lights_on_time(self) -> None:
         engine = MuterEngine("Den")
         game = _game()

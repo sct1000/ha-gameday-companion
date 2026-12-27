@@ -9,28 +9,23 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
 </p>
 
-**GameDay Companion** (`gameday_companion`) is a native, UI-configured Home Assistant custom integration for live and time-shifted sports viewing — **zero API keys**, **zero YAML**, and **zero Pyscript** required.
+**GameDay Companion** (`gameday_companion`) is a native, UI-configured Home Assistant custom integration for live and time-shifted sports viewing — **zero API keys** and **zero YAML** required.
+
+It combines signals from your Home Assistant media player with live sports tracking to automatically mute (or skip) commercial breaks and trigger optional team-color score light celebrations.
+
+> **Compatibility & Tuning Note:** Mainly tested with **DirecTV** and **Apple TV**, and best tuned for **NFL** and **Soccer** (with built-in support for CFB, NBA, WNBA, NHL, MLB, and custom ESPN leagues).
 
 ## Highlights
 
-- **Multi-Sport Commercial Break Muter**: Detects commercial breaks via ESPN's live scoreboard and play-by-play feeds across **NFL, CFB, NBA, WNBA, NHL, MLB**, and **Soccer** (MLS, EPL, La Liga, Bundesliga, Serie A, Ligue 1, Champions League, World Cup, EURO — plus popular extras like NCAAM, FA Cup, Europa League, SPFL, NWSL, Liga MX, or any custom ESPN `sport/slug`).
-- **Battle-Tested NFL GSIS Logic**:
-  - Explicit-only muting (no fragile play-gap guessing).
-  - Retroactive post-review `[74: Official Timeout]` guard so live viewers never get muted after a challenge finishes.
-  - Delayed change-of-possession pullback with Touchdown+PAT and on-field injury exclusions.
-  - NFL Broadcast Quota & Cooldown predictor (`short_timeout` for 30s spots after `<105s` cooldown or 4 floating breaks/quarter).
-  - Early unmute on new play events or live game-clock ticks.
-- **Instant Streaming Ad-Break Detection**: Detects **Netflix** live sports ad breaks immediately via `playing ↔ idle` transitions.
-- **Zero-Config DirecTV Genie DVR Auto-Skipper**: When HA's built-in `directv` integration is installed and your active TV input is a DirecTV receiver, GameDay Companion automatically resolves its Genie IP, matches live local & national games by program title/callsign (zero local channel numbers to enter!), clamps Genie's 2× top-of-hour clock drift, retains tracking past `STATUS_FINAL` on tape delay, and sends 30-second `advance` skips over commercials.
-- **Single-Entity Room Setup & Universal Compatibility**:
-  - Point each room at a single **`TV / Media Player Entity`** — automatically handles power, mute, `active_child` (for Universal Media Players), and streaming/DirecTV detection.
-  - Stateless-IR-safe muting (tracks assumed mute state so Harmony/Broadlink IR toggles never invert).
-  - Optional mute override (for separate Sonos/AVR/mute switches) and lights-only / event-only room support.
+- **Media Player + Live Sports Tracking**: Combines your TV/media player state (active app, channel, title, playback state) with live ESPN game data to detect which game you're watching and when commercial breaks or halftimes start and end.
+- **Live & Time-Shifted Viewing**: Supports live broadcasts as well as delayed, paused, and catch-up DVR/stream viewing (including DirecTV Genie DVR time-sync and 30-second commercial skipping).
+- **Tuned for NFL & Soccer (Multi-Sport Ready)**: Tuned around NFL commercial/timeout cadence and soccer halftimes, with support for **NFL, CFB, NBA, WNBA, NHL, MLB**, and **Soccer** (plus custom ESPN `sport/slug`s).
+- **Simple Single-Entity Room Setup**: Point each room at a single **`TV / Media Player Entity`** (including a [Universal Media Player](https://www.home-assistant.io/integrations/universal/) for multi-input setups), with optional mute override and stateless-IR-safe muting.
 - **Smart User Overrides**:
-  - **Hybrid `Auto-Unmute` Mode**: Mute manually whenever you want; GameDay Companion automatically unmutes when play resumes.
+  - **Hybrid `Auto-Unmute` Mode**: Mute manually whenever you want; GameDay Companion unmutes when play resumes.
   - **Phone Call Mode**: Re-muting within 20 seconds of an auto-unmute pauses automatic unmuting until you unmute manually.
-- **Zero-Spoiler Score Light Celebrations (Optional)**: Pulses configured `light.*` entities (RGB, dimmable, or on/off) in each team's official ESPN primary/secondary colors, time-shifted to your exact on-screen DVR/stream position so delayed viewing is never spoiled — with optional `switch`/`input_boolean` pause & restore (e.g., Adaptive Lighting, Flux, Hue Sync) and full light/WLED state restoration.
-- **Multi-Room & Event-Driven**: Add as many TVs/rooms as you want and build custom automations on native HA bus events.
+- **Zero-Spoiler Score Light Celebrations (Optional)**: Pulses configured `light.*` entities in official team colors timed to your on-screen playback position, with optional switch pause/restore (e.g., Adaptive Lighting).
+- **Multi-Room & Event-Driven**: Add as many rooms as you want and build automations on native HA bus events.
 
 ---
 

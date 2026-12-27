@@ -13,8 +13,11 @@ from custom_components.gameday_companion.const import (
 )
 from custom_components.gameday_companion.models import Game, TeamInfo
 from custom_components.gameday_companion.sources.matcher import (
+    CONFIRMED_SWITCH_DEBOUNCE_POLLS,
+    TRANSIENT_BLIP_DEBOUNCE_POLLS,
     SourceSnapshot,
     match_active_game,
+    missed_match_debounce_limit,
 )
 
 
@@ -160,6 +163,68 @@ class TestSourceMatcher(unittest.TestCase):
         )
         self.assertIsNone(g)
         self.assertIsNone(src)
+
+    def test_split_debounce_distinguishes_transient_blips_from_real_switches(self) -> None:
+        # TV powered off -> immediate clear (0 polls)
+        self.assertEqual(
+            missed_match_debounce_limit(
+                tv_is_on=False,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=True,
+                dtv_active=False,
+                source_state="off",
+                stream_app=None,
+            ),
+            0,
+        )
+        # DirecTV Genie HTTP stall -> 60s transient hold
+        self.assertEqual(
+            missed_match_debounce_limit(
+                tv_is_on=True,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=True,
+                dtv_active=False,
+                source_state="playing",
+                stream_app=None,
+            ),
+            TRANSIENT_BLIP_DEBOUNCE_POLLS,
+        )
+        # Universal Media Player briefly drops active_child during Genie stall -> 60s transient hold
+        self.assertEqual(
+            missed_match_debounce_limit(
+                tv_is_on=True,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=False,
+                dtv_active=False,
+                source_state="on",
+                stream_app=None,
+            ),
+            TRANSIENT_BLIP_DEBOUNCE_POLLS,
+        )
+        # Confirmed DirecTV channel change (/tv/getTuned succeeded on non-game channel) -> fast clear
+        self.assertEqual(
+            missed_match_debounce_limit(
+                tv_is_on=True,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=True,
+                dtv_active=True,
+                source_state="playing",
+                stream_app=None,
+            ),
+            CONFIRMED_SWITCH_DEBOUNCE_POLLS,
+        )
+        # Confirmed switch to another streaming app (e.g. Spotify) -> fast clear
+        self.assertEqual(
+            missed_match_debounce_limit(
+                tv_is_on=True,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=False,
+                dtv_active=False,
+                source_state="playing",
+                stream_app="Spotify",
+            ),
+            CONFIRMED_SWITCH_DEBOUNCE_POLLS,
+        )
 
 
 @dataclass

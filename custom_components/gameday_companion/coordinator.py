@@ -55,7 +55,11 @@ from .models import (
 )
 from .muter_engine import MuterEngine, format_delay
 from .sources.directv import async_fetch_directv_tuned, async_send_directv_skips
-from .sources.matcher import SourceSnapshot, match_active_game
+from .sources.matcher import (
+    SourceSnapshot,
+    match_active_game,
+    missed_match_debounce_limit,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -172,6 +176,7 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_score_celebration: str | None = None
         self._prev_dtv_offset: int | None = None
         self._prev_dtv_poll_ts: float = 0.0
+        self._missed_match_polls: int = 0
         self._assumed_muted: bool = False
         self._unsub_mute_listener: Any = None
 
@@ -525,6 +530,20 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
 
         if matched_game is None or source_type is None:
+            # Split transient tuner/child/network blips (~60s hold) from real channel/app switches (~5s)
+            if self.engine.state.active_game is not None:
+                debounce_limit = missed_match_debounce_limit(
+                    tv_is_on=tv_is_on,
+                    prev_source_type=self.engine.state.source_type,
+                    dtv_host_present=bool(dtv_host),
+                    dtv_active=dtv_active,
+                    source_state=src_st.state if src_st else None,
+                    stream_app=stream_app,
+                )
+                if self._missed_match_polls < debounce_limit:
+                    self._missed_match_polls += 1
+                    return self._build_status_snapshot()
+            self._missed_match_polls = 0
             # Auto-clear manual_game_id once a manually picked game finishes
             if self.manual_game_id != "auto":
                 picked = next((g for g in games if g.event_id == self.manual_game_id), None)
@@ -535,6 +554,8 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._execute_actions(actions)
             self.last_event_state = None
             return self._build_status_snapshot()
+
+        self._missed_match_polls = 0
 
         playback = PlaybackState(
             source_type=source_type,

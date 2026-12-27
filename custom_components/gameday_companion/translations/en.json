@@ -44,6 +44,7 @@
     "step": {
       "init": {
         "title": "Configure GameDay Companion",
+        "description": "Update your settings below. For the Hub, click Submit to configure Favorite Teams on the next screen.",
         "data": {
           "leagues": "Leagues to Track",
           "custom_leagues": "Extra / Custom ESPN Leagues (pick or type sport/slug)",
