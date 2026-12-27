@@ -1,0 +1,10 @@
+[project]
+name = "ha-gameday-companion"
+version = "0.1.0"
+description = "Live sports TV companion for Home Assistant — automatic commercial muting, DVR skipping, live game discovery, and zero-spoiler score lights."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["."]

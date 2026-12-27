@@ -1,0 +1,58 @@
+refresh_games:
+  name: Refresh Live Sports Games
+  description: Immediately refresh ESPN scoreboards across all configured leagues.
+
+set_test_game:
+  name: Set Test Game
+  description: Attach a room's muter to a specific ESPN event ID (even if the TV is off) or clear it by omitting event_id.
+  fields:
+    room:
+      name: Room Name
+      description: Optional room name (defaults to the first configured room).
+      selector:
+        text:
+    event_id:
+      name: ESPN Event ID
+      description: ESPN event ID to track, or leave blank to clear test mode.
+      selector:
+        text:
+
+simulate_break:
+  name: Simulate Commercial Break
+  description: Mute the room to test audio muting without waiting for a live commercial break.
+  fields:
+    room:
+      name: Room Name
+      selector:
+        text:
+    break_type:
+      name: Break Type
+      default: official_timeout
+      selector:
+        text:
+    duration_seconds:
+      name: Duration (seconds)
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 300
+
+simulate_score:
+  name: Simulate Score Light Celebration
+  description: Trigger a team-color light celebration in a room using hex colors.
+  fields:
+    room:
+      name: Room Name
+      selector:
+        text:
+    color_hex:
+      name: Primary Color (Hex)
+      default: "0076b6"
+      selector:
+        text:
+    alt_color_hex:
+      name: Secondary Color (Hex)
+      default: "b0b7bc"
+      selector:
+        text:

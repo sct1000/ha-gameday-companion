@@ -1,0 +1,12 @@
+{
+  "domain": "gameday_companion",
+  "name": "GameDay Companion",
+  "codeowners": ["@sct1000"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/sct1000/ha-gameday-companion",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/sct1000/ha-gameday-companion/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

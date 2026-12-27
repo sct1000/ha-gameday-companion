@@ -1,0 +1,72 @@
+{
+  "config": {
+    "step": {
+      "hub": {
+        "title": "Set up GameDay Companion Hub (1/2: Leagues)",
+        "description": "Select the leagues to track. In the next step you'll pick optional favorite teams from a searchable list.",
+        "data": {
+          "leagues": "Leagues to Track",
+          "custom_leagues": "Extra / Custom ESPN Leagues (pick or type sport/slug)"
+        }
+      },
+      "favorites": {
+        "title": "Set up GameDay Companion Hub (2/2: Favorite Teams)",
+        "description": "Pick any favorite teams from the selected leagues (used for game sorting, kickoff events, and score light celebrations). After finishing, click '+ Add Integration' again to add one or more TV Rooms.",
+        "data": {
+          "favorite_teams": "Favorite Teams (optional — search or type custom name)"
+        }
+      },
+      "room": {
+        "title": "Add a TV / Room",
+        "description": "Select your room's TV or Universal Media Player. Power, active source (including active_child for Universal Media Players & DirecTV auto-detection), and mute all default to this entity.",
+        "data": {
+          "room_name": "Room Name",
+          "tv_entity": "TV / Media Player Entity",
+          "mute_entity": "Mute Override Entity (optional — defaults to TV / Media Player)",
+          "light_entities": "Score Celebration Lights (optional)",
+          "pause_switches": "Switches to Pause During Score Celebrations (optional — e.g. Adaptive Lighting, Flux, Hue Sync)",
+          "live_base_delay_sec": "DirecTV Live Base Delay (seconds)",
+          "manual_hold_window_sec": "Phone Call Mode Re-Mute Hold Window (seconds)",
+          "excluded_channels": "Excluded Commercial-Free Channels (optional)"
+        }
+      }
+    },
+    "error": {
+      "room_name_required": "Please enter a room name.",
+      "mute_not_supported": "Selected media_player does not support volume mute. Choose your AVR/TV/Sonos, a mute switch, or leave blank to use TV / Media Player.",
+      "invalid_custom_league": "Custom leagues must use ESPN 'sport/slug' format (e.g. soccer/sco.1)."
+    },
+    "abort": {
+      "already_configured": "This Hub or Room is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure GameDay Companion",
+        "data": {
+          "leagues": "Leagues to Track",
+          "custom_leagues": "Extra / Custom ESPN Leagues (pick or type sport/slug)",
+          "tv_entity": "TV / Media Player Entity",
+          "mute_entity": "Mute Override Entity (optional — defaults to TV / Media Player)",
+          "light_entities": "Score Celebration Lights (optional)",
+          "pause_switches": "Switches to Pause During Score Celebrations (optional — e.g. Adaptive Lighting, Flux, Hue Sync)",
+          "live_base_delay_sec": "DirecTV Live Base Delay (seconds)",
+          "manual_hold_window_sec": "Phone Call Mode Re-Mute Hold Window (seconds)",
+          "excluded_channels": "Excluded Commercial-Free Channels (optional)"
+        }
+      },
+      "favorites": {
+        "title": "Configure Favorite Teams",
+        "description": "Pick favorite teams from your selected leagues (or type a custom team name).",
+        "data": {
+          "favorite_teams": "Favorite Teams (optional)"
+        }
+      }
+    },
+    "error": {
+      "mute_not_supported": "Selected media_player does not support volume mute. Choose your AVR/TV/Sonos, a mute switch, or leave blank to use TV / Media Player.",
+      "invalid_custom_league": "Custom leagues must use ESPN 'sport/slug' format (e.g. soccer/sco.1)."
+    }
+  }
+}
