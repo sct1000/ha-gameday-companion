@@ -363,6 +363,41 @@ class NFLAdapter(SportAdapter):
                         wallclock_ts=play_wallclock_by_id.get(play_id),
                     )
 
+        # Quota-aware live pre-muting on NFL Field Goals (59) & Punts (52) before ESPN posts [74: Official Timeout]
+        if (
+            live_break_type is None
+            and state_code == "in"
+            and status_name == "STATUS_IN_PROGRESS"
+            and play_id
+        ):
+            is_live_fg = play_type_id == "59" or "field goal good" in pt_lower
+            is_live_punt = (
+                (play_type_id == "52" or "punt" in pt_lower)
+                and "touchdown" not in txt_lower
+                and "blocked" not in txt_lower
+                and "fake" not in txt_lower
+            )
+            if is_live_fg or is_live_punt:
+                clk_sec = parse_clock_seconds(clock)
+                late_half_or_game = period in (2, 4) and clk_sec is not None and clk_sec <= 180
+                quota_open = floating_breaks_by_q.get(period, 0) < 4
+                cooldown_clear = last_full_break_end_ts is None or (now - last_full_break_end_ts) >= 105
+                # Only pre-mute if summary doesn't already have a newer play or Official Timeout after this play
+                has_followup_in_summary = False
+                if summary_json:
+                    found_lp = False
+                    for p in plays:
+                        pid = str(p.get("id", ""))
+                        if pid == play_id:
+                            found_lp = True
+                            continue
+                        if found_lp:
+                            has_followup_in_summary = True
+                            break
+                if not late_half_or_game and quota_open and cooldown_clear and not has_followup_in_summary:
+                    live_break_type = "official_timeout"
+                    live_break_key = f"pre_to:{play_id}"
+
         # Ensure live scoreboard break is represented even before summary API catches up
         if live_break_type and live_break_key and live_break_key not in breaks_by_key:
             dedup_live = f"{event_id}:{live_break_key}"

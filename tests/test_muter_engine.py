@@ -342,6 +342,33 @@ class TestMuterEngine(unittest.TestCase):
         acts = engine.tick(game, PlaybackState(SOURCE_STREAMING, t0 + 150, broadcast_delay_offset=45), ev, MODE_AUTO_MUTE, LIGHTS_LIVE_ONLY, now_ts=t0 + 150)
         self.assertTrue(any(a.kind == "celebrate_score" for a in acts))
 
+    def test_smart_live_delay_skips_extra_wait_when_espn_already_lagging_and_promotes_pre_to(self) -> None:
+        engine = MuterEngine("Living Room")
+        game = _game()
+        t0 = 1_700_000_000
+        # ESPN play is already 15s behind wallclock -> mute immediately without extra 8s live_base_delay_sec
+        ev_pre = SportEventState(
+            "401", "NFL", "in", "STATUS_IN_PROGRESS", "8:12 - 2nd", 2, "8:12",
+            play_id="fg1", play_type_id="59", play_type_text="Field Goal Good",
+            live_break_type="official_timeout", live_break_key="pre_to:fg1",
+            breaks=[BreakWindow("pre_to:fg1", "official_timeout", start_ts=t0 - 15)],
+        )
+        acts = engine.tick(game, PlaybackState(SOURCE_DIRECTV, t0, tape_delay=1), ev_pre, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0)
+        self.assertTrue(any(a.kind == "mute" for a in acts))
+        self.assertEqual(engine.state.active_break.break_key, "pre_to:fg1")
+
+        # 20s later, ESPN publishes the real [74: Official Timeout] -> promotes break_key & avoids double-mute
+        ev_off = SportEventState(
+            "401", "NFL", "in", "STATUS_IN_PROGRESS", "8:12 - 2nd", 2, "8:12",
+            play_id="to1", play_type_id="74", play_type_text="Official Timeout",
+            live_break_type="official_timeout", live_break_key="off_to:to1",
+            breaks=[BreakWindow("off_to:to1", "official_timeout", start_ts=t0 - 15)],
+        )
+        acts2 = engine.tick(game, PlaybackState(SOURCE_DIRECTV, t0 + 20, tape_delay=1), ev_off, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 20)
+        self.assertFalse(any(a.kind == "unmute" for a in acts2))
+        self.assertEqual(engine.state.active_break.break_key, "off_to:to1")
+        self.assertIn("401:off_to:to1", engine.state.seen_break_keys)
+
 
 if __name__ == "__main__":
     unittest.main()

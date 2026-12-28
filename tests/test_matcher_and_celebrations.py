@@ -225,6 +225,18 @@ class TestSourceMatcher(unittest.TestCase):
             ),
             CONFIRMED_SWITCH_DEBOUNCE_POLLS,
         )
+        # Multi-minute Genie wedge while TV remains on same input ("Watch TV") -> indefinite hold (None)
+        self.assertIsNone(
+            missed_match_debounce_limit(
+                tv_is_on=True,
+                prev_source_type=SOURCE_DIRECTV,
+                dtv_host_present=False,
+                dtv_active=False,
+                source_state="unavailable",
+                stream_app=None,
+                tv_source_unchanged=True,
+            )
+        )
 
 
 @dataclass

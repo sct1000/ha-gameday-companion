@@ -177,6 +177,12 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_score_celebration: str | None = None
         self._prev_dtv_offset: int | None = None
         self._prev_dtv_poll_ts: float = 0.0
+        self._last_dtv_info: dict[str, Any] = {}
+        self._last_dtv_fetch_ts: float = 0.0
+        self._dtv_fail_streak: int = 0
+        self._dtv_next_retry_ts: float = 0.0
+        self._last_dtv_ha_sig: tuple[Any, Any] | None = None
+        self._last_tv_source: str | None = None
         self._missed_match_polls: int = 0
         self._assumed_muted: bool = False
         self._unsub_mute_listener: Any = None
@@ -484,20 +490,67 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dtv_paused = False
 
         if tv_is_on and dtv_host:
-            dtv_info = await async_fetch_directv_tuned(self.session, dtv_host, now_ts)
-            if dtv_info:
-                dtv_active = True
-                cur_offset = dtv_info.get("offset", 0)
-                dtv_paused = (
-                    (src_st is not None and src_st.state == "paused")
-                    or (
-                        self._prev_dtv_offset is not None
-                        and abs(cur_offset - self._prev_dtv_offset) <= 1
-                        and (now_ts - self._prev_dtv_poll_ts) >= 3.5
+            ha_sig = (src_attrs.get("media_channel"), src_attrs.get("media_title"))
+            sig_changed = self._last_dtv_ha_sig is not None and ha_sig != self._last_dtv_ha_sig
+            self._last_dtv_ha_sig = ha_sig
+
+            # Poll /tv/getTuned every 30s during normal play (or immediately on channel/title change
+            # or while actively skipping on DVR delay); back off 15s->30s->60s on Genie timeouts.
+            cached_delay = int(self._last_dtv_info.get("tape_delay", 0)) if self._last_dtv_info else 0
+            in_dvr_break = (
+                self.engine.state.active_break is not None
+                and cached_delay >= 35
+            )
+            poll_interval = 5.0 if in_dvr_break else 30.0
+            need_fresh_dtv = (
+                not self._last_dtv_info
+                or sig_changed
+                or (now_ts - self._last_dtv_fetch_ts) >= poll_interval
+            )
+
+            if need_fresh_dtv and now_ts >= self._dtv_next_retry_ts:
+                fetched = await async_fetch_directv_tuned(self.session, dtv_host, now_ts)
+                if fetched:
+                    self._dtv_fail_streak = 0
+                    self._dtv_next_retry_ts = 0.0
+                    self._last_dtv_info = fetched
+                    self._last_dtv_fetch_ts = now_ts
+                    dtv_info = fetched
+                    cur_offset = fetched.get("offset", 0)
+                    dtv_paused = (
+                        (src_st is not None and src_st.state == "paused")
+                        or (
+                            self._prev_dtv_offset is not None
+                            and abs(cur_offset - self._prev_dtv_offset) <= 1
+                            and (now_ts - self._prev_dtv_poll_ts) >= 3.5
+                        )
                     )
-                )
-                self._prev_dtv_offset = cur_offset
-                self._prev_dtv_poll_ts = now_ts
+                    self._prev_dtv_offset = cur_offset
+                    self._prev_dtv_poll_ts = now_ts
+                    dtv_active = True
+                else:
+                    # Exponential backoff (15s -> 30s -> 60s) so we never pile onto a wedged Genie
+                    self._dtv_fail_streak += 1
+                    backoff_sec = min(60.0, 15.0 * (2 ** (self._dtv_fail_streak - 1)))
+                    self._dtv_next_retry_ts = now_ts + backoff_sec
+                    self._last_dtv_info = {}
+            elif self._last_dtv_info and self._dtv_fail_streak == 0:
+                # Extrapolate cached Genie position smoothly between 30s polls
+                dtv_paused = src_st is not None and src_st.state == "paused"
+                elapsed = max(0, int(now_ts - self._last_dtv_fetch_ts))
+                base_screen = int(self._last_dtv_info.get("screen_ts", int(now_ts)))
+                extrap_screen = base_screen if dtv_paused else min(int(now_ts), base_screen + elapsed)
+                extrap_delay = max(0, int(now_ts) - extrap_screen)
+                dtv_info = {
+                    **self._last_dtv_info,
+                    "screen_ts": extrap_screen,
+                    "tape_delay": extrap_delay,
+                    "offset": int(self._last_dtv_info.get("offset", 0)) + (0 if dtv_paused else elapsed),
+                }
+                dtv_active = True
+        else:
+            self._last_dtv_info = {}
+            self._last_dtv_ha_sig = None
 
         # Streaming state/app/title come from active_child (falling back to tv_entity attributes)
         stream_state = None if dtv_active else (src_st.state if src_st else (tv_st.state if tv_st else None))
@@ -530,10 +583,21 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 excluded_channels=self.engine.config.excluded_channels,
             )
 
+        cur_tv_source = tv_attrs.get("source")
+        tv_source_unchanged = (
+            self._last_tv_source is not None
+            and cur_tv_source is not None
+            and cur_tv_source == self._last_tv_source
+        )
+
         is_transient_hold = False
         if matched_game is None or source_type is None:
-            # Split transient tuner/child/network blips (~60s hold) from real channel/app switches (~5s)
+            # Split transient tuner/child/network blips from real channel/app switches (~5s)
             if self.engine.state.active_game is not None and self.engine.state.source_type is not None:
+                active_still_live = any(
+                    g.event_id == self.engine.state.active_game.event_id and g.state_code != "post"
+                    for g in games
+                )
                 debounce_limit = missed_match_debounce_limit(
                     tv_is_on=tv_is_on,
                     prev_source_type=self.engine.state.source_type,
@@ -541,10 +605,11 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     dtv_active=dtv_active,
                     source_state=src_st.state if src_st else None,
                     stream_app=stream_app,
+                    tv_source_unchanged=tv_source_unchanged and active_still_live,
                 )
-                if self._missed_match_polls < debounce_limit:
+                if debounce_limit is None or self._missed_match_polls < debounce_limit:
                     self._missed_match_polls += 1
-                    if debounce_limit <= CONFIRMED_SWITCH_DEBOUNCE_POLLS:
+                    if debounce_limit is not None and debounce_limit <= CONFIRMED_SWITCH_DEBOUNCE_POLLS:
                         # Likely a real channel/app switch — wait 1 poll without firing new mutes
                         return self._build_status_snapshot()
                     # Transient Genie/child/network blip — keep polling ESPN so breaks still mute/unmute on time
@@ -554,6 +619,7 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if matched_game is None or source_type is None:
             self._missed_match_polls = 0
+            self._last_tv_source = None
             # Auto-clear manual_game_id once a manually picked game finishes
             if self.manual_game_id != "auto":
                 picked = next((g for g in games if g.event_id == self.manual_game_id), None)
@@ -567,6 +633,8 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if not is_transient_hold:
             self._missed_match_polls = 0
+            if cur_tv_source is not None:
+                self._last_tv_source = str(cur_tv_source)
 
         if is_transient_hold and self.last_playback is not None:
             prev_pb = self.last_playback

@@ -255,21 +255,28 @@ def missed_match_debounce_limit(
     dtv_active: bool,
     source_state: str | None,
     stream_app: str | None,
-) -> int:
+    tv_source_unchanged: bool = False,
+) -> int | None:
     """Return how many missed polls to tolerate before clearing the active game.
 
-    Splits transient network/tuner/child blips (hold up to ~60s) from confirmed
-    channel/app switches (clear within ~5s) and TV power-off (clear immediately).
+    Returns:
+      - ``0`` when the TV is powered off (clear immediately).
+      - ``None`` (hold indefinitely while the game is still live) when the receiver/child
+        is unavailable or dropped while the TV remains on the exact same input source
+        (e.g. a multi-minute DirecTV Genie HTTP server wedge on "Watch TV").
+      - ``TRANSIENT_BLIP_DEBOUNCE_POLLS`` (~60s) for other transient blips.
+      - ``CONFIRMED_SWITCH_DEBOUNCE_POLLS`` (~5s) for confirmed channel/app switches.
     """
     if not tv_is_on:
         return 0
-    if source_state in ("unavailable", "unknown", None):
-        return TRANSIENT_BLIP_DEBOUNCE_POLLS
-    if dtv_host_present and not dtv_active:
-        # DirecTV entity is active, but /tv/getTuned timed out or returned empty
-        return TRANSIENT_BLIP_DEBOUNCE_POLLS
-    if prev_source_type == SOURCE_DIRECTV and not dtv_active and not stream_app:
-        # Universal/Harmony media player briefly dropped active_child during a Genie stall
+    is_unavailable_or_child_drop = (
+        source_state in ("unavailable", "unknown", None)
+        or (dtv_host_present and not dtv_active)
+        or (prev_source_type == SOURCE_DIRECTV and not dtv_active and not stream_app)
+    )
+    if is_unavailable_or_child_drop:
+        if tv_source_unchanged:
+            return None
         return TRANSIENT_BLIP_DEBOUNCE_POLLS
     if prev_source_type == SOURCE_STREAMING and not stream_app and source_state in ("idle", "standby", "on"):
         # Streaming box briefly dropped app_name during buffering or app transition

@@ -167,6 +167,38 @@ class TestNFLAdapter(unittest.TestCase):
         self.assertEqual(state.scores[0].start_ts, t0)
         self.assertEqual(state.scores[0].color_hex, "0076b6")
 
+    def test_live_fg_and_punt_pre_mute_respects_clock_and_quota(self) -> None:
+        adapter = NFLAdapter()
+        t0 = 1_700_000_000
+        # Mid-Q2 Field Goal Good with open quota -> emits pre_to:<id>
+        ev_fg = _make_nfl_event(
+            period=2,
+            clock="8:12",
+            last_play={"id": "fg1", "type": {"id": "59", "text": "Field Goal Good"}, "text": "53 yd FG GOOD"},
+        )
+        st_fg = adapter.parse_event_state("NFL", ev_fg, {}, {}, now_ts=t0)
+        self.assertEqual(st_fg.live_break_type, "official_timeout")
+        self.assertEqual(st_fg.live_break_key, "pre_to:fg1")
+
+        # Mid-Q3 Punt with open quota -> emits pre_to:<id>
+        ev_punt = _make_nfl_event(
+            period=3,
+            clock="5:23",
+            last_play={"id": "pt1", "type": {"id": "52", "text": "Punt"}, "text": "Waitman punts 44 yards"},
+        )
+        st_punt = adapter.parse_event_state("NFL", ev_punt, {}, {}, now_ts=t0)
+        self.assertEqual(st_punt.live_break_type, "official_timeout")
+        self.assertEqual(st_punt.live_break_key, "pre_to:pt1")
+
+        # Late-Q2 Punt inside 3 minutes (2:09) -> does NOT pre-mute
+        ev_late_punt = _make_nfl_event(
+            period=2,
+            clock="2:09",
+            last_play={"id": "pt2", "type": {"id": "52", "text": "Punt"}, "text": "Waitman punts 53 yards"},
+        )
+        st_late = adapter.parse_event_state("NFL", ev_late_punt, {}, {}, now_ts=t0)
+        self.assertIsNone(st_late.live_break_type)
+
 
 if __name__ == "__main__":
     unittest.main()
