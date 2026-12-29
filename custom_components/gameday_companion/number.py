@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -25,7 +25,7 @@ async def async_setup_entry(
     if entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_HUB) == ENTRY_TYPE_HUB:
         return
     room: RoomMuterCoordinator = hass.data[DOMAIN][DATA_ROOMS][entry.entry_id]
-    async_add_entities([RoomBroadcastDelayNumber(room)])
+    async_add_entities([RoomBroadcastDelayNumber(room), RoomDuckVolumeNumber(room)])
 
 
 class RoomBroadcastDelayNumber(CoordinatorEntity[RoomMuterCoordinator], RestoreEntity, NumberEntity):
@@ -64,4 +64,43 @@ class RoomBroadcastDelayNumber(CoordinatorEntity[RoomMuterCoordinator], RestoreE
 
     async def async_set_native_value(self, value: float) -> None:
         self.coordinator.broadcast_delay_offset = max(0, min(120, int(round(value))))
+        self.async_write_ha_state()
+
+
+class RoomDuckVolumeNumber(CoordinatorEntity[RoomMuterCoordinator], RestoreEntity, NumberEntity):
+    """Per-room target volume (%) when Audio Mode is Duck or Fade."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Duck Volume"
+    _attr_icon = "mdi:volume-low"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 80
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, coordinator: RoomMuterCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{DOMAIN}_{coordinator.entry_id}_duck_volume"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.entry_id)},
+            name=f"GameDay Companion {coordinator.room_name}",
+            manufacturer="GameDay Companion",
+        )
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last and last.state not in ("unknown", "unavailable"):
+            try:
+                self.coordinator.duck_volume_pct = max(0, min(80, int(round(float(last.state)))))
+            except ValueError:
+                pass
+
+    @property
+    def native_value(self) -> float:
+        return float(self.coordinator.duck_volume_pct)
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.coordinator.duck_volume_pct = max(0, min(80, int(round(value))))
         self.async_write_ha_state()

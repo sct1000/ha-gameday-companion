@@ -393,18 +393,6 @@ class MuterEngine:
                             brk.unmute_wall_ts = min(brk.unmute_wall_ts, now_ts + stream_lag)
                             brk.unmute_screen_ts = min(brk.unmute_screen_ts, effective_screen_ts + stream_lag)
 
-            # If a pre-muted FG/Punt break (pre_to:*) is now confirmed by ESPN's real Official Timeout (off_to:*),
-            # promote break_key in place so it inherits summary refinements and never double-mutes.
-            if (
-                not is_nf_break
-                and brk.break_key.startswith("pre_to:")
-                and event_state.live_break_type == "official_timeout"
-                and event_state.live_break_key
-                and event_state.live_break_key.startswith("off_to:")
-            ):
-                brk.break_key = event_state.live_break_key
-                st.seen_break_keys.add(f"{event_state.event_id}:{event_state.live_break_key}")
-
             # Refine unmute deadline if summary populated next_play_ts or updated break_type
             if not is_nf_break:
                 for bw in event_state.breaks:

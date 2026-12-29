@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DATA_ROOMS
 from .const import (
+    AUDIO_MODES,
     CONF_ENTRY_TYPE,
     DOMAIN,
     ENTRY_TYPE_HUB,
@@ -35,6 +36,7 @@ async def async_setup_entry(
     room: RoomMuterCoordinator = hass.data[DOMAIN][DATA_ROOMS][entry.entry_id]
     entities: list[SelectEntity] = [
         RoomMuterModeSelect(room),
+        RoomAudioModeSelect(room),
         RoomActiveGameSelect(room),
     ]
     if room.has_lights:
@@ -83,6 +85,30 @@ class RoomMuterModeSelect(_BaseRoomSelect):
         self.coordinator.muter_mode = option
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
+
+
+class RoomAudioModeSelect(_BaseRoomSelect):
+    """Per-room select entity choosing Mute, Duck (instant), or Fade (gradual ramp)."""
+
+    def __init__(self, coordinator: RoomMuterCoordinator) -> None:
+        super().__init__(coordinator, "audio_mode", "Audio Mode", "mdi:volume-medium")
+        self._attr_options = list(AUDIO_MODES)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last and last.state in self._attr_options:
+            self.coordinator.audio_mode = last.state
+
+    @property
+    def current_option(self) -> str:
+        return self.coordinator.audio_mode
+
+    async def async_select_option(self, option: str) -> None:
+        if option not in self._attr_options:
+            return
+        self.coordinator.audio_mode = option
+        self.async_write_ha_state()
 
 
 class RoomScoreLightsModeSelect(_BaseRoomSelect):

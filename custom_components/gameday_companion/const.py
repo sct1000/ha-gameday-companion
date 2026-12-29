@@ -22,6 +22,19 @@ MUTER_MODES = (
     MODE_AUTO_MUTE_SKIP,
 )
 
+# Commercial audio modes (per-room)
+AUDIO_MODE_MUTE = "Mute"
+AUDIO_MODE_DUCK = "Duck"
+AUDIO_MODE_FADE = "Fade"
+
+AUDIO_MODES = (
+    AUDIO_MODE_MUTE,
+    AUDIO_MODE_DUCK,
+    AUDIO_MODE_FADE,
+)
+
+DEFAULT_DUCK_VOLUME_PCT = 30
+
 # Score light celebration modes
 LIGHTS_OFF = "Off"
 LIGHTS_LIVE_ONLY = "On When Live"

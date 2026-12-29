@@ -17,6 +17,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .celebrations import ScoreCelebrationExecutor
 from .const import (
+    AUDIO_MODE_DUCK,
+    AUDIO_MODE_FADE,
+    AUDIO_MODE_MUTE,
     CONF_ADAPTIVE_LIGHTING_ENTITY,
     CONF_CUSTOM_LEAGUES,
     CONF_EXCLUDED_CHANNELS,
@@ -31,6 +34,7 @@ from .const import (
     CONF_TV_ENTITY,
     DEFAULT_DIRECTV_EXCLUDED_CHANNELS,
     DEFAULT_DIRECTV_LIVE_BASE_DELAY_SEC,
+    DEFAULT_DUCK_VOLUME_PCT,
     DEFAULT_LEAGUES,
     DEFAULT_MANUAL_HOLD_WINDOW_SEC,
     DOMAIN,
@@ -165,9 +169,13 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # User-controlled runtime state (driven by Select / Number entities)
         self.muter_mode: str = MODE_OFF
+        self.audio_mode: str = AUDIO_MODE_MUTE
+        self.duck_volume_pct: int = DEFAULT_DUCK_VOLUME_PCT
         self.score_lights_mode: str = LIGHTS_OFF
         self.manual_game_id: str = "auto"
         self.broadcast_delay_offset: int = 0
+        self._pre_duck_volume: float | None = None
+        self._volume_ramp_task: asyncio.Task[Any] | None = None
 
         # Diagnostic / test overrides
         self.test_event_id: str | None = None
@@ -357,7 +365,97 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         raw = st.attributes.get("is_volume_muted")
         return bool(raw) if raw is not None else None
 
+    def _resolve_volume_entity(self) -> str | None:
+        """Return media_player entity for volume duck/fade (prefer mute_entity if media_player, else tv_entity)."""
+        explicit = str(self.config.get(CONF_MUTE_ENTITY) or "").strip()
+        if explicit and explicit.startswith("media_player."):
+            return explicit
+        tv = str(self.config.get(CONF_TV_ENTITY) or "").strip()
+        return tv if tv.startswith("media_player.") else None
+
+    async def _async_ramp_volume(
+        self,
+        entity_id: str,
+        start_vol: float,
+        target_vol: float,
+        steps: int = 8,
+        step_delay: float = 0.20,
+    ) -> None:
+        """Smoothly ramp volume_level from start_vol to target_vol without blocking the coordinator."""
+        diff = float(target_vol) - float(start_vol)
+        if abs(diff) < 0.01:
+            await self.hass.services.async_call(
+                "media_player",
+                "volume_set",
+                {"entity_id": entity_id, "volume_level": round(float(target_vol), 3)},
+                blocking=False,
+            )
+            return
+        for i in range(1, steps + 1):
+            lvl = round(float(start_vol) + (diff * i / steps), 3)
+            await self.hass.services.async_call(
+                "media_player",
+                "volume_set",
+                {"entity_id": entity_id, "volume_level": lvl},
+                blocking=False,
+            )
+            if i < steps:
+                await asyncio.sleep(step_delay)
+
+    def _start_volume_ramp(self, entity_id: str, start_vol: float, target_vol: float) -> None:
+        if self._volume_ramp_task and not self._volume_ramp_task.done():
+            self._volume_ramp_task.cancel()
+        self._volume_ramp_task = self.hass.async_create_task(
+            self._async_ramp_volume(entity_id, start_vol, target_vol)
+        )
+
     async def _set_mute(self, mute_on: bool) -> None:
+        # Per-room Duck / Fade volume mode (falls back to mute if volume_level is unavailable)
+        if self.audio_mode in (AUDIO_MODE_DUCK, AUDIO_MODE_FADE):
+            vol_entity = self._resolve_volume_entity()
+            if vol_entity:
+                st = self.hass.states.get(vol_entity)
+                attrs = (st.attributes or {}) if st else {}
+                cur_vol = attrs.get("volume_level")
+                duck_lvl = max(0.0, min(0.80, float(self.duck_volume_pct) / 100.0))
+                if mute_on:
+                    if cur_vol is not None:
+                        cur_vol_f = float(cur_vol)
+                        if self._pre_duck_volume is None:
+                            self._pre_duck_volume = cur_vol_f
+                        if cur_vol_f > duck_lvl:
+                            if self.audio_mode == AUDIO_MODE_FADE:
+                                self._start_volume_ramp(vol_entity, cur_vol_f, duck_lvl)
+                            else:
+                                await self.hass.services.async_call(
+                                    "media_player",
+                                    "volume_set",
+                                    {"entity_id": vol_entity, "volume_level": round(duck_lvl, 3)},
+                                    blocking=False,
+                                )
+                            return
+                else:
+                    prev_vol = self._pre_duck_volume
+                    self._pre_duck_volume = None
+                    if prev_vol is not None:
+                        if cur_vol is None or float(cur_vol) <= duck_lvl + 0.05:
+                            start_v = float(cur_vol) if cur_vol is not None else duck_lvl
+                            if self.audio_mode == AUDIO_MODE_FADE:
+                                self._start_volume_ramp(vol_entity, start_v, prev_vol)
+                            else:
+                                await self.hass.services.async_call(
+                                    "media_player",
+                                    "volume_set",
+                                    {"entity_id": vol_entity, "volume_level": round(prev_vol, 3)},
+                                    blocking=False,
+                                )
+                        # Also unmute if user had manually muted during the break
+                        mute_ent = self._resolve_mute_entity()
+                        if mute_ent and self._get_reported_mute_state(mute_ent) is True:
+                            pass  # fall through to unmute below
+                        else:
+                            return
+
         mute_entity = self._resolve_mute_entity()
         if not mute_entity:
             return
@@ -548,6 +646,9 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "offset": int(self._last_dtv_info.get("offset", 0)) + (0 if dtv_paused else elapsed),
                 }
                 dtv_active = True
+            if not dtv_active and (src_attrs.get("media_title") or src_attrs.get("source") or src_attrs.get("media_channel")):
+                # Fallback to HA's directv entity attributes when /tv/getTuned times out
+                dtv_active = True
         else:
             self._last_dtv_info = {}
             self._last_dtv_ha_sig = None
@@ -569,7 +670,7 @@ class RoomMuterCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 streaming_app=stream_app,
                 streaming_title=stream_title,
                 dtv_active=dtv_active,
-                dtv_channel=dtv_info.get("major") or src_attrs.get("media_channel"),
+                dtv_channel=dtv_info.get("major") or src_attrs.get("source") or src_attrs.get("media_channel"),
                 dtv_callsign=dtv_info.get("callsign"),
                 dtv_title=dtv_info.get("title") or src_attrs.get("media_title"),
                 dtv_tape_delay=int(dtv_info.get("tape_delay", 0)),

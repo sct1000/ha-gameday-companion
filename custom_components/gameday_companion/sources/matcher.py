@@ -79,8 +79,12 @@ def _normalize_channel_map(local_channels: dict[str, str] | None) -> dict[str, s
 
 
 def _team_mentioned(tl: str, team_name: str, short_name: str, abbr: str) -> bool:
-    """Return True if a team's name, short name, or abbreviation appears as a whole word."""
-    for tok in (short_name.lower(), team_name.lower(), abbr.lower()):
+    """Return True if a team's name, short name, nickname, or abbreviation appears as a whole word."""
+    tokens = [short_name.lower(), team_name.lower(), abbr.lower()]
+    parts = team_name.strip().lower().split()
+    if len(parts) >= 2 and len(parts[-1]) >= 4:
+        tokens.append(parts[-1])
+    for tok in tokens:
         if tok and len(tok) >= 2 and re.search(rf"\b{re.escape(tok)}\b", tl):
             return True
     return False

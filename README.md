@@ -129,6 +129,8 @@ media_player:
 | `sensor.gameday_companion_<room>_status` | Current status (`Off`, `Idle`, `Watching: ...`, `Break: Official Timeout (95s)`, `Manual Hold`), plus `active_game`, `playback_status`, `unmute_in_seconds`, and `last_action`. |
 | `binary_sensor.gameday_companion_<room>_commercial_break` | `on` during an active commercial break, `off` during play. |
 | `select.gameday_companion_<room>_muter_mode` | `Off`, `Dry Run`, `Auto-Unmute`, `Auto-Mute`, `Auto-Mute + Skip` (Skip shown when DirecTV is configured in HA). |
+| `select.gameday_companion_<room>_audio_mode` | Per-room commercial audio action: `Mute`, `Duck` (instant volume drop), or `Fade` (smooth gradual ramp down & up). |
+| `number.gameday_companion_<room>_duck_volume` | Target volume (`0–80%`, default `30%`) when Audio Mode is `Duck` or `Fade`. |
 | `select.gameday_companion_<room>_score_lights_mode` | `Off`, `On When Live`, `On Always` (created when lights are configured). |
 | `select.gameday_companion_<room>_active_game` | `Auto-Detect` or manually lock onto any live or upcoming (`<= 30 min`) game. |
 | `number.gameday_companion_<room>_broadcast_delay` | Stream/cable lag offset (`0–120s`) for calibrating YouTube TV, Fubo, Hulu Live, OTA, etc. |
