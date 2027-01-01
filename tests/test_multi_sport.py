@@ -149,6 +149,46 @@ class TestMultiSportAdapters(unittest.TestCase):
         self.assertEqual(match_favorite_team("Atlético Madrid", "ATM", ["atletico"]), "atletico")
         self.assertEqual(match_favorite_team("Montréal Canadiens", "MTL", ["montreal"]), "montreal")
 
+    def test_nba_and_nhl_overtime_breaks_only_when_not_unequal(self) -> None:
+        t0 = 1_700_000_000
+        nba = get_sport_adapter("NBA")
+        ev_nba_tied = {
+            "id": "nba_ot",
+            "status": {"period": 4, "displayClock": "0.0", "type": {"name": "STATUS_END_PERIOD", "state": "in", "shortDetail": "End of 4th"}},
+            "competitions": [{"competitors": [{"score": "105"}, {"score": "105"}]}],
+        }
+        st_nba_tied = nba.parse_event_state("NBA", ev_nba_tied, {}, {}, now_ts=t0)
+        self.assertEqual(st_nba_tied.live_break_type, "overtime_break")
+        self.assertEqual(st_nba_tied.live_break_key, "ot_break:P4")
+
+        ev_nba_uneq = {
+            "id": "nba_end",
+            "status": {"period": 4, "displayClock": "0.0", "type": {"name": "STATUS_END_PERIOD", "state": "in", "shortDetail": "End of 4th"}},
+            "competitions": [{"competitors": [{"score": "110"}, {"score": "105"}]}],
+        }
+        st_nba_uneq = nba.parse_event_state("NBA", ev_nba_uneq, {}, {}, now_ts=t0)
+        self.assertIsNone(st_nba_uneq.live_break_type)
+        self.assertEqual(st_nba_uneq.breaks, [])
+
+        nhl = get_sport_adapter("NHL")
+        ev_nhl_tied = {
+            "id": "nhl_ot",
+            "status": {"period": 3, "displayClock": "0:00", "type": {"name": "STATUS_END_PERIOD", "state": "in", "shortDetail": "End of 3rd"}},
+            "competitions": [{"competitors": [{"score": "3"}, {"score": "3"}]}],
+        }
+        st_nhl_tied = nhl.parse_event_state("NHL", ev_nhl_tied, {}, {}, now_ts=t0)
+        self.assertEqual(st_nhl_tied.live_break_type, "overtime_break")
+        self.assertEqual(st_nhl_tied.live_break_key, "ot_break:P3")
+
+        ev_nhl_uneq = {
+            "id": "nhl_end",
+            "status": {"period": 3, "displayClock": "0:00", "type": {"name": "STATUS_END_PERIOD", "state": "in", "shortDetail": "End of 3rd"}},
+            "competitions": [{"competitors": [{"score": "4"}, {"score": "3"}]}],
+        }
+        st_nhl_uneq = nhl.parse_event_state("NHL", ev_nhl_uneq, {}, {}, now_ts=t0)
+        self.assertIsNone(st_nhl_uneq.live_break_type)
+        self.assertEqual(st_nhl_uneq.breaks, [])
+
 
 class TestESPNClient(unittest.IsolatedAsyncioTestCase):
     async def test_espn_client_fetches_and_sorts_multi_sport_games(self) -> None:

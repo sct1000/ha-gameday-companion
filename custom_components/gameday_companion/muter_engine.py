@@ -149,7 +149,7 @@ class MuterEngine:
             # If user manually mutes during an active halftime/intermission, inherit that break type
             # so it gets the full halftime ceiling and unmutes cleanly on 2nd-half / next-period start!
             in_halftime = event_state is not None and (
-                event_state.live_break_type in ("halftime", "intermission")
+                event_state.live_break_type in ("halftime", "intermission", "overtime_break")
                 or event_state.status_name in ("STATUS_HALFTIME", "STATUS_HALFTIME_ET", "STATUS_END_OF_REGULATION")
             )
             brk_type = (
@@ -377,7 +377,7 @@ class MuterEngine:
                     elif (
                         not brk.play_resumed_detected
                         and adapter.uses_game_clock_tick_unmute
-                        and brk.break_type != "quarter_break"
+                        and brk.break_type not in ("quarter_break", "overtime_break")
                         and elapsed >= 35
                         and event_state.status_name == "STATUS_IN_PROGRESS"
                         and event_state.period == brk.baseline_period

@@ -35,6 +35,20 @@ def parse_clock_seconds(clock_str: str | None) -> float | None:
         return None
 
 
+def scores_are_unequal(comp: dict[str, Any]) -> bool:
+    """Return True only when two competitors have parseable, unequal integer scores."""
+    scores: list[int] = []
+    for c in comp.get("competitors") or []:
+        raw = c.get("score")
+        if raw is None or raw == "":
+            continue
+        try:
+            scores.append(int(raw))
+        except (ValueError, TypeError):
+            continue
+    return len(scores) >= 2 and scores[0] != scores[1]
+
+
 def parse_scoreboard_game(
     league: str,
     event_json: dict[str, Any],

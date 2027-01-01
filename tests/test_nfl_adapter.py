@@ -199,6 +199,156 @@ class TestNFLAdapter(unittest.TestCase):
         self.assertIsNone(st_inj.live_break_type)
         self.assertEqual(st_inj.breaks, [])
 
+    def test_end_of_regulation_tied_emits_overtime_break_and_deduplicates_review(self) -> None:
+        from custom_components.gameday_companion.sports.nfl import NFL_STOPPAGE_PLAY_TYPES
+
+        self.assertIn("79", NFL_STOPPAGE_PLAY_TYPES)
+        adapter = NFLAdapter()
+        t0 = 1_700_000_000
+        seen_ts = t0 + 18
+        ev = {
+            "id": "401873156",
+            "shortName": "BAL @ CIN",
+            "status": {
+                "period": 4,
+                "displayClock": "0:00",
+                "type": {"name": "STATUS_END_PERIOD", "state": "in", "shortDetail": "End of 4th"},
+            },
+            "competitions": [
+                {
+                    "competitors": [
+                        {"homeAway": "away", "score": "30", "team": {"id": "33", "displayName": "Baltimore Ravens", "abbreviation": "BAL"}},
+                        {"homeAway": "home", "score": "30", "team": {"id": "4", "displayName": "Cincinnati Bengals", "abbreviation": "CIN"}},
+                    ],
+                    "situation": {
+                        "lastPlay": {
+                            "id": "4018731564236",
+                            "type": {"id": "79", "text": "End of Regulation"},
+                            "text": "END QUARTER 4",
+                        }
+                    },
+                }
+            ],
+        }
+        summary = {
+            "drives": {
+                "previous": [
+                    {
+                        "plays": [
+                            _play(
+                                "4018731564213",
+                                "3",
+                                "Pass Incompletion",
+                                "(No Huddle) J.Burrow spiked the ball to stop the clock. The Replay Official reviewed the game clock ruling, and the play was Upheld.",
+                                t0,
+                                q=4,
+                                clk="0:01",
+                            ),
+                            _play(
+                                "4018731564236",
+                                "79",
+                                "End of Regulation",
+                                "END QUARTER 4",
+                                t0,
+                                q=4,
+                                clk="0:00",
+                            ),
+                        ]
+                    }
+                ]
+            }
+        }
+        first_seen = {"401873156:ot_break:P4": seen_ts}
+        state = adapter.parse_event_state("NFL", ev, summary, first_seen, now_ts=t0 + 25)
+        self.assertEqual(state.live_break_type, "overtime_break")
+        self.assertEqual(state.live_break_key, "ot_break:P4")
+        self.assertEqual([b.break_key for b in state.breaks], ["ot_break:P4"])
+        self.assertEqual(state.breaks[0].break_type, "overtime_break")
+        self.assertEqual(state.breaks[0].start_ts, seen_ts)
+
+    def test_multi_overtime_end_period_emits_overtime_break(self) -> None:
+        adapter = NFLAdapter()
+        t0 = 1_700_000_000
+        ev = _make_nfl_event(event_id="401874298", period=6, clock="15:00", sf_score=28)
+        ev["competitions"][0]["competitors"][1]["score"] = "28"
+        summary = {
+            "drives": {
+                "previous": [
+                    {
+                        "plays": [
+                            _play("p_ot1_end", "2", "End Period", "End of OT.", t0, q=5, clk="0:00"),
+                            _play("p_ot2_1", "5", "Rush", "Rush for 4 yards.", t0 + 122, q=6, clk="0:00"),
+                        ]
+                    }
+                ]
+            }
+        }
+        state = adapter.parse_event_state("CFB", ev, summary, {}, now_ts=t0 + 130)
+        by_key = {b.break_key: b for b in state.breaks}
+        self.assertIn("ot_break:P5", by_key)
+        self.assertEqual(by_key["ot_break:P5"].break_type, "overtime_break")
+        self.assertEqual(by_key["ot_break:P5"].next_play_ts, t0 + 122)
+
+    def test_unequal_end_period_and_final_do_not_emit_overtime_break(self) -> None:
+        adapter = NFLAdapter()
+        t0 = 1_700_000_000
+        ev_unequal = _make_nfl_event(
+            status_name="STATUS_END_PERIOD",
+            period=4,
+            clock="0:00",
+            sf_score=24,
+            last_play={"id": "end4", "type": {"id": "2", "text": "End Period"}, "text": "END QUARTER 4"},
+        )
+        ev_unequal["competitions"][0]["competitors"][1]["score"] = "17"
+        st_unequal = adapter.parse_event_state("NFL", ev_unequal, {}, {}, now_ts=t0)
+        self.assertIsNone(st_unequal.live_break_type)
+        self.assertEqual(st_unequal.breaks, [])
+
+        ev_final = _make_nfl_event(
+            status_name="STATUS_FINAL",
+            period=4,
+            clock="0:00",
+            sf_score=24,
+            last_play={"id": "end4", "type": {"id": "79", "text": "End of Regulation"}, "text": "END QUARTER 4"},
+        )
+        ev_final["status"]["type"]["state"] = "post"
+        ev_final["competitions"][0]["competitors"][1]["score"] = "24"
+        st_final = adapter.parse_event_state("NFL", ev_final, {}, {}, now_ts=t0)
+        self.assertIsNone(st_final.live_break_type)
+        self.assertEqual(st_final.breaks, [])
+
+    def test_in_overtime_official_two_minute_and_team_timeouts(self) -> None:
+        adapter = NFLAdapter()
+        t0 = 1_700_000_000
+
+        ev_off = _make_nfl_event(
+            period=5,
+            clock="6:10",
+            last_play={"id": "ot_off", "type": {"id": "74", "text": "Official Timeout"}, "text": "Official Timeout at 6:10."},
+        )
+        self.assertEqual(adapter.parse_event_state("NFL", ev_off, {}, {}, now_ts=t0).live_break_type, "official_timeout")
+
+        ev_2m = _make_nfl_event(
+            period=5,
+            clock="2:00",
+            last_play={"id": "ot_2m", "type": {"id": "75", "text": "Two-minute warning"}, "text": "Two-Minute Warning"},
+        )
+        self.assertEqual(adapter.parse_event_state("NFL", ev_2m, {}, {}, now_ts=t0).live_break_type, "two_minute_warning")
+
+        ev_to_ok = _make_nfl_event(
+            period=5,
+            clock="7:00",
+            last_play={"id": "ot_to1", "type": {"id": "21", "text": "Timeout"}, "text": "Timeout #1 by CIN at 07:00."},
+        )
+        self.assertEqual(adapter.parse_event_state("NFL", ev_to_ok, {}, {}, now_ts=t0).live_break_type, "team_timeout")
+
+        ev_to_late = _make_nfl_event(
+            period=5,
+            clock="1:30",
+            last_play={"id": "ot_to2", "type": {"id": "21", "text": "Timeout"}, "text": "Timeout #2 by BAL at 01:30."},
+        )
+        self.assertIsNone(adapter.parse_event_state("NFL", ev_to_late, {}, {}, now_ts=t0).live_break_type)
+
 
 if __name__ == "__main__":
     unittest.main()

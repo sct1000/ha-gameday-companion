@@ -8,7 +8,7 @@ from typing import Any
 from ..const import SOURCE_DIRECTV
 from ..models import BreakTiming, BreakWindow, ScoreEvent, SportEventState
 from ..team_colors import match_favorite_team
-from .base import SportAdapter, parse_iso_timestamp
+from .base import SportAdapter, parse_iso_timestamp, scores_are_unequal
 
 
 class NHLAdapter(SportAdapter):
@@ -24,6 +24,7 @@ class NHLAdapter(SportAdapter):
         return {
             "official_timeout": BreakTiming(6 if is_dtv else 2, 120),
             "intermission": BreakTiming(12, 1080),  # 18-minute NHL intermission
+            "overtime_break": BreakTiming(10, 180),
             "review_timeout": BreakTiming(15, 120),
             "manual": BreakTiming(0, 120),
         }
@@ -48,13 +49,21 @@ class NHLAdapter(SportAdapter):
         period = int(status_obj.get("period", 0) or 0)
         clock = str(status_obj.get("displayClock", ""))
 
+        comp = (event_json.get("competitions") or [{}])[0]
+        unequal_scores = scores_are_unequal(comp)
+
         live_break_type: str | None = None
         live_break_key: str | None = None
         if status_name == "STATUS_END_PERIOD" and period in (1, 2):
             live_break_type = "intermission"
             live_break_key = f"intermission:P{period}"
+        elif state_code != "post" and (
+            status_name == "STATUS_END_OF_REGULATION"
+            or (status_name == "STATUS_END_PERIOD" and period >= 3 and not unequal_scores)
+        ):
+            live_break_type = "overtime_break"
+            live_break_key = f"ot_break:P{period or 3}"
 
-        comp = (event_json.get("competitions") or [{}])[0]
         team_id_to_fav: dict[str, tuple[str, str, str, str]] = {}
         fav_scores: dict[str, int] = {}
         for c in comp.get("competitors") or []:
@@ -126,6 +135,17 @@ class NHLAdapter(SportAdapter):
             if "end period" in ttxt_l and q in (1, 2):
                 btype = "intermission"
                 bkey = f"intermission:P{q}"
+            elif ("end period" in ttxt_l or "end of regulation" in ttxt_l) and q >= 3 and (
+                "end of regulation" in ttxt_l
+                or any(int((np.get("period") or {}).get("number", 0) or 0) > q for np in plays[i + 1 :])
+                or (
+                    state_code != "post"
+                    and status_name in ("STATUS_END_PERIOD", "STATUS_END_OF_REGULATION")
+                    and not unequal_scores
+                )
+            ):
+                btype = "overtime_break"
+                bkey = f"ot_break:P{q}"
             elif "tv timeout" in txt_l or "official timeout" in ttxt_l or "media timeout" in txt_l:
                 btype = "official_timeout"
                 bkey = f"tv_to:{pid or clk}"
@@ -141,7 +161,7 @@ class NHLAdapter(SportAdapter):
             next_play_type: str | None = None
             for np in plays[i + 1 :]:
                 nttxt_l = str((np.get("type") or {}).get("text", "")).lower()
-                if "timeout" in nttxt_l or "end period" in nttxt_l:
+                if "timeout" in nttxt_l or "end period" in nttxt_l or "end of regulation" in nttxt_l:
                     continue
                 nwc = parse_iso_timestamp(np.get("wallclock"))
                 if nwc is not None:

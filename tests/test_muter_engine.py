@@ -357,6 +357,42 @@ class TestMuterEngine(unittest.TestCase):
         self.assertTrue(any(a.kind == "mute" for a in acts))
         self.assertEqual(engine.state.active_break.break_key, "off_to:to1")
 
+    def test_overtime_break_mutes_holds_on_79_and_unmutes_on_q5_kickoff(self) -> None:
+        engine = MuterEngine("Living Room")
+        game = _game()
+        t0 = 1_700_000_000
+        pb = PlaybackState(SOURCE_STREAMING, t0 + 15)
+        ev_ot_brk = SportEventState(
+            "401", "NFL", "in", "STATUS_END_PERIOD", "End of 4th", 4, "0:00",
+            play_id="er1", play_type_id="79", play_type_text="End of Regulation",
+            live_break_type="overtime_break", live_break_key="ot_break:P4",
+            breaks=[BreakWindow("ot_break:P4", "overtime_break", start_ts=t0)],
+        )
+        acts = engine.tick(game, pb, ev_ot_brk, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 15)
+        self.assertTrue(any(a.kind == "mute" for a in acts))
+        self.assertIsNotNone(engine.state.active_break)
+        self.assertEqual(engine.state.active_break.break_type, "overtime_break")
+
+        # Same End of Regulation stoppage play (even if status flickers IN_PROGRESS) must NOT early-unmute
+        ev_flicker = SportEventState(
+            "401", "NFL", "in", "STATUS_IN_PROGRESS", "0:00 - 4th", 4, "0:00",
+            play_id="er2", play_type_id="79", play_type_text="End of Regulation",
+            breaks=ev_ot_brk.breaks,
+        )
+        acts_hold = engine.tick(game, PlaybackState(SOURCE_STREAMING, t0 + 60), ev_flicker, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 60)
+        self.assertFalse(any(a.kind == "unmute" for a in acts_hold))
+        self.assertIsNotNone(engine.state.active_break)
+
+        # Q5 Kickoff resumes play -> early-unmute immediately
+        ev_ko = SportEventState(
+            "401", "NFL", "in", "STATUS_IN_PROGRESS", "10:00 - OT", 5, "10:00",
+            play_id="ko5", play_type_id="53", play_type_text="Kickoff",
+            breaks=ev_ot_brk.breaks,
+        )
+        acts_unmute = engine.tick(game, PlaybackState(SOURCE_STREAMING, t0 + 180), ev_ko, MODE_AUTO_MUTE, LIGHTS_OFF, now_ts=t0 + 180)
+        self.assertTrue(any(a.kind == "unmute" for a in acts_unmute))
+        self.assertIsNone(engine.state.active_break)
+
 
 if __name__ == "__main__":
     unittest.main()

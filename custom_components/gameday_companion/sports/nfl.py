@@ -8,9 +8,9 @@ from typing import Any
 from ..const import SOURCE_DIRECTV
 from ..models import BreakTiming, BreakWindow, ScoreEvent, SportEventState
 from ..team_colors import match_favorite_team
-from .base import SportAdapter, parse_clock_seconds, parse_iso_timestamp
+from .base import SportAdapter, parse_clock_seconds, parse_iso_timestamp, scores_are_unequal
 
-NFL_STOPPAGE_PLAY_TYPES = {"74", "75", "2", "65", "66", "21"}
+NFL_STOPPAGE_PLAY_TYPES = {"74", "75", "2", "65", "66", "79", "21"}
 
 _MAJOR_EVENT_KEYWORDS = (
     "field goal",
@@ -45,6 +45,7 @@ class NFLAdapter(SportAdapter):
     # Configurable overrides for subclasses like CFB
     full_break_ceiling: int = 155
     quarter_break_ceiling: int = 185
+    overtime_break_ceiling: int = 210
     halftime_ceiling: int = 840
     use_nfl_quota_predictor: bool = True
 
@@ -56,6 +57,7 @@ class NFLAdapter(SportAdapter):
             "team_timeout": BreakTiming(8 if is_dtv else 0, 40),
             "two_minute_warning": BreakTiming(10, 165),
             "quarter_break": BreakTiming(12, self.quarter_break_ceiling),
+            "overtime_break": BreakTiming(12, self.overtime_break_ceiling),
             "halftime": BreakTiming(15, self.halftime_ceiling),
             "review_timeout": BreakTiming(20, self.full_break_ceiling),
             "injury_timeout": BreakTiming(25, 165),
@@ -94,6 +96,8 @@ class NFLAdapter(SportAdapter):
         pt_lower = play_type_text.lower()
         txt_lower = play_text.lower()
 
+        unequal_scores = scores_are_unequal(comp)
+
         live_break_type: str | None = None
         live_break_key: str | None = None
 
@@ -103,6 +107,13 @@ class NFLAdapter(SportAdapter):
         elif (status_name == "STATUS_END_PERIOD" and period in (1, 3)) or (play_type_id == "2" and period in (1, 3)):
             live_break_type = "quarter_break"
             live_break_key = f"qtr_end:P{period}"
+        elif state_code != "post" and (
+            status_name == "STATUS_END_OF_REGULATION"
+            or play_type_id == "79"
+            or ((status_name == "STATUS_END_PERIOD" or play_type_id == "2") and period >= 4 and not unequal_scores)
+        ):
+            live_break_type = "overtime_break"
+            live_break_key = f"ot_break:P{period or 4}"
         elif play_type_id == "75" or "two-minute warning" in txt_lower or "two-minute warning" in pt_lower or "two-minute timeout" in pt_lower:
             live_break_type = "two_minute_warning"
             live_break_key = f"2min:P{period}:{play_id}"
@@ -191,6 +202,20 @@ class NFLAdapter(SportAdapter):
                 elif tid == "2" and q in (1, 3):
                     btype = "quarter_break"
                     bkey = f"qtr_end:P{q}"
+                elif tid == "79" or (
+                    tid == "2"
+                    and q >= 4
+                    and (
+                        any(int((np.get("period") or {}).get("number", 0) or 0) > q for np in plays[i + 1 :])
+                        or (
+                            state_code != "post"
+                            and status_name in ("STATUS_END_PERIOD", "STATUS_END_OF_REGULATION")
+                            and not unequal_scores
+                        )
+                    )
+                ):
+                    btype = "overtime_break"
+                    bkey = f"ot_break:P{q or 4}"
                 elif tid == "75" or "two-minute warning" in txt_l or "two-minute warning" in ttxt_l or "two-minute timeout" in ttxt_l:
                     btype = "two_minute_warning"
                     bkey = f"2min:P{q}:{pid}"
@@ -210,10 +235,10 @@ class NFLAdapter(SportAdapter):
                 orig_start_ts = start_ts
                 retroactive_to = False
                 if (
-                    btype in ("quarter_break", "halftime")
+                    btype in ("quarter_break", "overtime_break", "halftime")
                     and cur_prev_ts is not None
                     and start_ts == cur_prev_ts
-                    and (status_name in ("STATUS_END_PERIOD", "STATUS_HALFTIME") or period <= q)
+                    and (status_name in ("STATUS_END_PERIOD", "STATUS_END_OF_REGULATION", "STATUS_HALFTIME") or period <= q)
                 ):
                     start_ts = first_seen_map.get(f"{event_id}:{bkey}", now)
                     orig_start_ts = start_ts
@@ -241,7 +266,7 @@ class NFLAdapter(SportAdapter):
                 for np in plays[i + 1 :]:
                     ntid = str((np.get("type") or {}).get("id", ""))
                     nwc_ts = parse_iso_timestamp(np.get("wallclock"))
-                    if ntid == "74" and btype in ("injury_timeout", "review_timeout", "team_timeout"):
+                    if ntid in ("74", "2", "65", "79") and btype in ("injury_timeout", "review_timeout", "team_timeout"):
                         followed_by_official_to = True
                     if ntid not in NFL_STOPPAGE_PLAY_TYPES and nwc_ts is not None:
                         next_play_ts = nwc_ts
